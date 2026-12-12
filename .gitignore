@@ -7,3 +7,4 @@ target/
 .vscode/
 *.iml
 .mvn/wrapper/maven-wrapper.jar
+docker-jar/
