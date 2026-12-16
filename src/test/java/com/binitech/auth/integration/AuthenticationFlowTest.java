@@ -146,7 +146,8 @@ class AuthenticationFlowTest {
     assertEquals("tenant1", back.tenantId());
 
     authenticate("admin", "password", null);
-    assertThrows(InvalidCredentialsException.class, () -> login.session(back.accessToken()));
+    String backAccess = back.accessToken();
+    assertThrows(InvalidCredentialsException.class, () -> login.session(backAccess));
     verify(revocations, never()).rotate("store2");
   }
 
@@ -156,13 +157,13 @@ class AuthenticationFlowTest {
     Identity third = new Identity("store3", "admin", null, null, "tenant3", true, "user1");
     when(identities.findById("store2")).thenReturn(Optional.of(second));
     when(identities.findById("store3")).thenReturn(Optional.of(third));
-    var session =
-        login.switchIdentity(authenticate("admin", "password", null).accessToken(), "store2");
+    String access =
+        login
+            .switchIdentity(authenticate("admin", "password", null).accessToken(), "store2")
+            .accessToken();
     when(identities.findById("user1"))
         .thenReturn(Optional.of(new Identity("user1", "admin", "hash", "ADMIN", "tenant1", false)));
-    assertThrows(
-        InvalidCredentialsException.class,
-        () -> login.switchIdentity(session.accessToken(), "store3"));
+    assertThrows(InvalidCredentialsException.class, () -> login.switchIdentity(access, "store3"));
   }
 
   @Test
