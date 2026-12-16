@@ -70,6 +70,56 @@ class MongoAdaptersIT {
         mongo.getCollection("refresh_tokens").countDocuments(new org.bson.Document("token", "r1")));
   }
 
+  private Account owner() {
+    return accounts.provision(
+        new Account("main", "ana", "hash", "t1", true, false, "ana@example.com"));
+  }
+
+  @Test
+  void linkedStoresStayOutOfLoginAndRecovery() {
+    Account owner = owner();
+    Account linked = accounts.provision(Account.linkedTo(owner, "store2", "t2"));
+    assertEquals("main", linked.ownerId());
+    assertNull(linked.password());
+    var identities = new MongoIdentityAdapter(mongo);
+    assertEquals(
+        List.of("main"), identities.findCandidates("ana", null).stream().map(i -> i.id()).toList());
+    assertTrue(identities.findCandidates("ana", "t2").isEmpty());
+    assertEquals(List.of(owner), accounts.findByUsername("ana"));
+    assertEquals("main", identities.findById("store2").orElseThrow().credentialId());
+  }
+
+  @Test
+  void purgingTheMainStoreHandsTheCredentialToAnotherStore() {
+    Account owner = owner();
+    accounts.provision(Account.linkedTo(owner, "store2", "t2"));
+    accounts.provision(Account.linkedTo(owner, "store3", "t3"));
+    var twoFactor = new MongoTwoFactorAdapter(mongo, "pdv");
+    twoFactor.savePending("main", "secret");
+    twoFactor.activate("main", "secret", 10, List.of("r1"));
+    revocations.rotate("main");
+
+    assertEquals(1, accounts.purgeTenant("t1"));
+
+    assertTrue(accounts.find("main").isEmpty());
+    assertEquals(
+        new Account("store2", "ana", "hash", "t2", true, false, "ana@example.com"),
+        accounts.find("store2").orElseThrow());
+    assertEquals("store2", accounts.find("store3").orElseThrow().ownerId());
+    assertTrue(twoFactor.find("store2").orElseThrow().enabled());
+    assertEquals(1, revocations.sessionVersion("store2"));
+    assertEquals(1, new MongoIdentityAdapter(mongo).findCandidates("ana", null).size());
+    assertEquals(0, accounts.purgeTenant("t1"));
+  }
+
+  @Test
+  void purgingALinkedStoreKeepsTheMainIdentity() {
+    Account owner = owner();
+    accounts.provision(Account.linkedTo(owner, "store2", "t2"));
+    assertEquals(1, accounts.purgeTenant("t2"));
+    assertEquals(owner, accounts.find("main").orElseThrow());
+  }
+
   @Test
   void preservesObjectIdShapedStringIdentityAndInsertOnlyCredentials() {
     String id = "507f1f77bcf86cd799439011";

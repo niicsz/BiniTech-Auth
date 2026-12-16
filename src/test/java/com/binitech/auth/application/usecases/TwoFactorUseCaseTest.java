@@ -26,9 +26,15 @@ class TwoFactorUseCaseTest {
   private final TwoFactorRepositoryPort twoFactor = mock(TwoFactorRepositoryPort.class);
   private final TotpPort totp = mock(TotpPort.class);
   private final RecoveryCodePort recoveryCodes = mock(RecoveryCodePort.class);
+  private final IdentityRepositoryPort identities = mock(IdentityRepositoryPort.class);
   private final TwoFactorUseCase useCase =
       new TwoFactorUseCase(
-          authentication, twoFactor, totp, recoveryCodes, Clock.fixed(now, ZoneOffset.UTC));
+          authentication,
+          identities,
+          twoFactor,
+          totp,
+          recoveryCodes,
+          Clock.fixed(now, ZoneOffset.UTC));
 
   private static TwoFactorEnrollment active(Instant lockedUntil, String... recovery) {
     return new TwoFactorEnrollment("active", null, 42L, lockedUntil, List.of(recovery));
@@ -42,6 +48,21 @@ class TwoFactorUseCaseTest {
     when(recoveryCodes.generate()).thenReturn(List.of("AAAAA-BBBBB", "CCCCC-DDDDD"));
     when(recoveryCodes.digest("AAAAA-BBBBB")).thenReturn(Optional.of("h1"));
     when(recoveryCodes.digest("CCCCC-DDDDD")).thenReturn(Optional.of("h2"));
+  }
+
+  @Test
+  void linkedStoreManagesTheSecondFactorOfTheMainIdentity() {
+    when(authentication.session("linked"))
+        .thenReturn(new SessionIdentity("store2", "ana", null, "tenant2"));
+    when(identities.findById("store2"))
+        .thenReturn(
+            Optional.of(new Identity("store2", "ana", null, null, "tenant2", true, "user1")));
+    when(twoFactor.find("user1")).thenReturn(Optional.of(active(null, "h1")));
+    when(twoFactor.reset("user1")).thenReturn(true);
+
+    assertEquals(new TwoFactorStatus(true, null, 1), useCase.status("linked"));
+    assertTrue(useCase.reset("store2"));
+    verify(twoFactor, never()).find("store2");
   }
 
   @Test

@@ -7,6 +7,8 @@ public interface AccountLifecycle {
   void provision(
       String identityId, String username, String password, String tenantId, String recoveryEmail);
 
+  void link(String identityId, String ownerIdentityId, String tenantId);
+
   void changePassword(String identityId, String currentPassword, String newPassword);
 
   Optional<RecoveryDelivery> requestRecovery(String username);

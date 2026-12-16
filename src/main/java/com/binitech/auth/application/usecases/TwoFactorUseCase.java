@@ -2,9 +2,11 @@ package com.binitech.auth.application.usecases;
 
 import com.binitech.auth.application.ports.inbound.AuthenticationUseCase;
 import com.binitech.auth.application.ports.inbound.TwoFactorManagement;
+import com.binitech.auth.application.ports.outbound.IdentityRepositoryPort;
 import com.binitech.auth.application.ports.outbound.RecoveryCodePort;
 import com.binitech.auth.application.ports.outbound.TotpPort;
 import com.binitech.auth.application.ports.outbound.TwoFactorRepositoryPort;
+import com.binitech.auth.domain.Identity;
 import com.binitech.auth.domain.SessionIdentity;
 import com.binitech.auth.domain.TwoFactorEnrollment;
 import com.binitech.auth.domain.TwoFactorSetup;
@@ -19,6 +21,7 @@ import java.util.Optional;
 
 public class TwoFactorUseCase implements TwoFactorManagement {
   private final AuthenticationUseCase authentication;
+  private final IdentityRepositoryPort identities;
   private final TwoFactorRepositoryPort twoFactor;
   private final TotpPort totp;
   private final RecoveryCodePort recoveryCodes;
@@ -26,11 +29,13 @@ public class TwoFactorUseCase implements TwoFactorManagement {
 
   public TwoFactorUseCase(
       AuthenticationUseCase authentication,
+      IdentityRepositoryPort identities,
       TwoFactorRepositoryPort twoFactor,
       TotpPort totp,
       RecoveryCodePort recoveryCodes,
       Clock clock) {
     this.authentication = authentication;
+    this.identities = identities;
     this.twoFactor = twoFactor;
     this.totp = totp;
     this.recoveryCodes = recoveryCodes;
@@ -38,10 +43,10 @@ public class TwoFactorUseCase implements TwoFactorManagement {
   }
 
   public TwoFactorStatus status(String accessToken) {
-    SessionIdentity identity = authentication.session(accessToken);
+    String credential = credential(accessToken);
     Instant now = clock.instant();
     return twoFactor
-        .find(identity.userId())
+        .find(credential)
         .filter(TwoFactorEnrollment::enabled)
         .map(
             e ->
@@ -53,44 +58,43 @@ public class TwoFactorUseCase implements TwoFactorManagement {
   public TwoFactorSetup setup(String accessToken) {
     SessionIdentity identity = authentication.session(accessToken);
     TwoFactorSetup setup = totp.provision(identity.username());
-    if (!twoFactor.savePending(identity.userId(), setup.secret())) {
+    if (!twoFactor.savePending(credentialOf(identity.userId()), setup.secret())) {
       throw new TwoFactorConflictException();
     }
     return setup;
   }
 
   public List<String> enable(String accessToken, String code) {
-    SessionIdentity identity = authentication.session(accessToken);
+    String credential = credential(accessToken);
     TwoFactorEnrollment enrollment =
         twoFactor
-            .find(identity.userId())
+            .find(credential)
             .filter(e -> !e.enabled() && e.pendingSecret() != null)
             .orElseThrow(TwoFactorConflictException::new);
     long counter =
         totp.verify(enrollment.pendingSecret(), code, clock.instant())
             .orElseThrow(InvalidTwoFactorCodeException::new);
     List<String> codes = recoveryCodes.generate();
-    if (!twoFactor.activate(
-        identity.userId(), enrollment.pendingSecret(), counter, digests(codes))) {
+    if (!twoFactor.activate(credential, enrollment.pendingSecret(), counter, digests(codes))) {
       throw new TwoFactorConflictException();
     }
     return codes;
   }
 
   public List<String> regenerateRecoveryCodes(String accessToken, String code) {
-    SessionIdentity identity = authentication.session(accessToken);
-    TwoFactorEnrollment enrollment = verified(identity, code);
+    String credential = credential(accessToken);
+    TwoFactorEnrollment enrollment = verified(credential, code);
     List<String> codes = recoveryCodes.generate();
-    if (!twoFactor.replaceRecoveryCodes(identity.userId(), enrollment.secret(), digests(codes))) {
+    if (!twoFactor.replaceRecoveryCodes(credential, enrollment.secret(), digests(codes))) {
       throw new TwoFactorConflictException();
     }
     return codes;
   }
 
   public void disable(String accessToken, String code) {
-    SessionIdentity identity = authentication.session(accessToken);
-    TwoFactorEnrollment enrollment = verified(identity, code);
-    if (!twoFactor.disable(identity.userId(), enrollment.secret())) {
+    String credential = credential(accessToken);
+    TwoFactorEnrollment enrollment = verified(credential, code);
+    if (!twoFactor.disable(credential, enrollment.secret())) {
       throw new TwoFactorConflictException();
     }
   }
@@ -99,20 +103,27 @@ public class TwoFactorUseCase implements TwoFactorManagement {
     if (identityId == null || identityId.isBlank()) {
       throw new InvalidCredentialsException();
     }
-    return twoFactor.reset(identityId);
+    return twoFactor.reset(credentialOf(identityId));
   }
 
-  private TwoFactorEnrollment verified(SessionIdentity identity, String code) {
+  private String credential(String accessToken) {
+    return credentialOf(authentication.session(accessToken).userId());
+  }
+
+  private String credentialOf(String identityId) {
+    return identities.findById(identityId).map(Identity::credentialId).orElse(identityId);
+  }
+
+  private TwoFactorEnrollment verified(String credential, String code) {
     TwoFactorEnrollment enrollment =
         twoFactor
-            .find(identity.userId())
+            .find(credential)
             .filter(TwoFactorEnrollment::enabled)
             .orElseThrow(TwoFactorConflictException::new);
     Instant now = clock.instant();
     TwoFactorLockout.ensureUnlocked(enrollment, now);
-    if (!TwoFactorProof.accept(
-        twoFactor, totp, recoveryCodes, identity.userId(), enrollment, code, now)) {
-      throw TwoFactorLockout.failure(twoFactor, identity.userId(), now);
+    if (!TwoFactorProof.accept(twoFactor, totp, recoveryCodes, credential, enrollment, code, now)) {
+      throw TwoFactorLockout.failure(twoFactor, credential, now);
     }
     return enrollment;
   }

@@ -45,6 +45,70 @@ class AccountLifecycleUseCaseTest {
   }
 
   @Test
+  void linksAnotherStoreWithoutCopyingThePassword() {
+    when(accounts.find("user1")).thenReturn(Optional.of(account));
+    when(accounts.provision(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    useCase.link("store2", "user1", "tenant2");
+    verify(accounts)
+        .provision(new Account("store2", "user", null, "tenant2", true, false, null, "user1"));
+    verifyNoInteractions(passwords);
+  }
+
+  @Test
+  void linkingFromALinkedStorePointsToTheMainIdentityAndIsIdempotent() {
+    Account second = Account.linkedTo(account, "store2", "tenant2");
+    Account third = Account.linkedTo(account, "store3", "tenant3");
+    when(accounts.find("user1")).thenReturn(Optional.of(account));
+    when(accounts.find("store2")).thenReturn(Optional.of(second));
+    when(accounts.provision(third)).thenReturn(third);
+    useCase.link("store3", "store2", "tenant3");
+    verify(accounts).provision(third);
+    when(accounts.find("store3")).thenReturn(Optional.of(third));
+    useCase.link("store3", "user1", "tenant3");
+    verify(accounts, times(1)).provision(any());
+  }
+
+  @Test
+  void refusesToLinkOverAnotherIdentityOrToManagedCredentials() {
+    Account stranger = new Account("store2", "bia", "hash", "tenant2", true, false, null);
+    Account root = new Account("root", "root", "hash", null, true, true, null);
+    when(accounts.find("user1")).thenReturn(Optional.of(account));
+    when(accounts.find("store2")).thenReturn(Optional.of(stranger));
+    when(accounts.find("root")).thenReturn(Optional.of(root));
+    assertThrows(
+        InvalidCredentialsException.class, () -> useCase.link("store2", "user1", "tenant2"));
+    assertThrows(InvalidCredentialsException.class, () -> useCase.link("x", "root", "tenant2"));
+    assertThrows(InvalidCredentialsException.class, () -> useCase.link("x", "user1", "tenant"));
+    assertThrows(InvalidCredentialsException.class, () -> useCase.link("x", "gone", "tenant2"));
+    assertThrows(IllegalArgumentException.class, () -> useCase.link("x", "user1", " "));
+    verify(accounts, never()).provision(any());
+  }
+
+  @Test
+  void linkedStoreChangesThePasswordAndRevokesTheMainIdentity() {
+    when(accounts.find("user1")).thenReturn(Optional.of(account));
+    when(accounts.find("store2"))
+        .thenReturn(Optional.of(Account.linkedTo(account, "store2", "tenant2")));
+    when(passwords.matches("current", "hash")).thenReturn(true);
+    when(passwords.encode("new-password")).thenReturn("replacement");
+    when(accounts.changePassword("user1", "hash", "replacement")).thenReturn(true);
+    useCase.changePassword("store2", "current", "new-password");
+    useCase.revokeSessions("store2");
+    verify(accounts).changePassword("user1", "hash", "replacement");
+    verify(revocations).revoke("user1");
+  }
+
+  @Test
+  void provisioningCannotTakeOverALinkedStore() {
+    when(accounts.find("store2"))
+        .thenReturn(Optional.of(Account.linkedTo(account, "store2", "tenant2")));
+    assertThrows(
+        InvalidCredentialsException.class,
+        () -> useCase.provision("store2", "user", "password", "tenant2", null));
+    verifyNoInteractions(passwords);
+  }
+
+  @Test
   void rejectsWrongCurrentPassword() {
     when(accounts.find("user1")).thenReturn(Optional.of(account));
     assertThrows(

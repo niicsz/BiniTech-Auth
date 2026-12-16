@@ -1,11 +1,14 @@
 package com.binitech.auth.adapters.inbound.web;
 
 import com.binitech.auth.application.ports.inbound.AccountLifecycle;
+import com.binitech.auth.application.ports.inbound.AuthenticationUseCase;
 import com.binitech.auth.application.ports.inbound.TwoFactorManagement;
+import com.binitech.auth.domain.AuthResult;
 import com.binitech.auth.domain.RecoveryDelivery;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,10 +17,15 @@ import org.springframework.web.bind.annotation.*;
 public class AccountController {
   private final AccountLifecycle accounts;
   private final TwoFactorManagement twoFactor;
+  private final AuthenticationUseCase authentication;
 
-  public AccountController(AccountLifecycle accounts, TwoFactorManagement twoFactor) {
+  public AccountController(
+      AccountLifecycle accounts,
+      TwoFactorManagement twoFactor,
+      AuthenticationUseCase authentication) {
     this.accounts = accounts;
     this.twoFactor = twoFactor;
+    this.authentication = authentication;
   }
 
   @PostMapping("/provision")
@@ -29,6 +37,19 @@ public class AccountController {
         request.tenantId(),
         request.recoveryEmail());
     return ResponseEntity.noContent().build();
+  }
+
+  @PostMapping("/link")
+  public ResponseEntity<Void> link(@Valid @RequestBody Link request) {
+    accounts.link(request.identityId(), request.ownerIdentityId(), request.tenantId());
+    return ResponseEntity.noContent().build();
+  }
+
+  @PostMapping("/switch")
+  public AuthResult switchIdentity(
+      @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+      @Valid @RequestBody Switch request) {
+    return authentication.switchIdentity(BearerToken.extract(authorization), request.identityId());
   }
 
   @PostMapping("/change-password")
@@ -74,6 +95,13 @@ public class AccountController {
       @NotBlank @Size(min = 6, max = 1024) String password,
       @Size(max = 200) String tenantId,
       @Size(max = 320) String recoveryEmail) {}
+
+  public record Link(
+      @NotBlank @Size(max = 200) String identityId,
+      @NotBlank @Size(max = 200) String ownerIdentityId,
+      @NotBlank @Size(max = 200) String tenantId) {}
+
+  public record Switch(@NotBlank @Size(max = 200) String identityId) {}
 
   public record PasswordChange(
       @NotBlank @Size(max = 200) String identityId,

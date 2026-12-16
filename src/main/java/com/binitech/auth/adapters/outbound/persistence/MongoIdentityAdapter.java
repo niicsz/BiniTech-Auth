@@ -24,7 +24,12 @@ public class MongoIdentityAdapter implements IdentityRepositoryPort {
   @Override
   public List<Identity> findCandidates(String username, String tenantId) {
     Criteria criteria =
-        Criteria.where("applicationId").is(application).and("username").is(username);
+        Criteria.where("applicationId")
+            .is(application)
+            .and("username")
+            .is(username)
+            .and("ownerIdentityId")
+            .is(null);
     if (tenantId != null && !tenantId.isBlank()) criteria = criteria.and("tenantId").is(tenantId);
     return mongo.find(Query.query(criteria), IdentityDocument.class).stream()
         .map(IdentityDocument::toDomain)

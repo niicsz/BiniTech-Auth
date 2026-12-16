@@ -13,5 +13,7 @@ public interface AuthenticationUseCase {
 
   SessionIdentity session(String accessToken);
 
+  AuthResult switchIdentity(String accessToken, String identityId);
+
   void logout(String accessToken);
 }

@@ -12,8 +12,9 @@ public record IdentityDocument(
     String password,
     String role,
     String tenantId,
-    Boolean active) {
+    Boolean active,
+    String ownerIdentityId) {
   public Identity toDomain() {
-    return new Identity(id, username, password, role, tenantId, active);
+    return new Identity(id, username, password, role, tenantId, active, ownerIdentityId);
   }
 }

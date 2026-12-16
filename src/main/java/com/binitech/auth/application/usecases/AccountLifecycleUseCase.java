@@ -34,7 +34,8 @@ public class AccountLifecycleUseCase implements AccountLifecycle {
     requirePassword(password);
     Account existing = accounts.find(id).orElse(null);
     if (existing != null) {
-      if (!existing.username().equals(username)
+      if (existing.linked()
+          || !existing.username().equals(username)
           || !java.util.Objects.equals(existing.tenantId(), tenantId)
           || !passwords.matches(password, existing.password()))
         throw new InvalidCredentialsException();
@@ -49,13 +50,38 @@ public class AccountLifecycleUseCase implements AccountLifecycle {
     }
   }
 
+  public void link(String id, String ownerId, String tenantId) {
+    if (tenantId == null || tenantId.isBlank()) {
+      throw new IllegalArgumentException("tenantId is required");
+    }
+    Account owner = credentialOf(ownerId);
+    if (!owner.active() || owner.managedCredential() || tenantId.equals(owner.tenantId())) {
+      throw new InvalidCredentialsException();
+    }
+    Account linked =
+        accounts
+            .find(id)
+            .orElseGet(() -> accounts.provision(Account.linkedTo(owner, id, tenantId)));
+    if (!owner.id().equals(linked.ownerId()) || !tenantId.equals(linked.tenantId())) {
+      throw new InvalidCredentialsException();
+    }
+  }
+
+  private Account credentialOf(String id) {
+    Account account = accounts.find(id).orElseThrow(InvalidCredentialsException::new);
+    return account.linked()
+        ? accounts.find(account.ownerId()).orElseThrow(InvalidCredentialsException::new)
+        : account;
+  }
+
   public void changePassword(String id, String currentPassword, String newPassword) {
     requirePassword(newPassword);
-    Account account = accounts.find(id).orElseThrow(InvalidCredentialsException::new);
+    Account account = credentialOf(id);
     if (!account.active()
         || account.managedCredential()
         || !passwords.matches(currentPassword, account.password())
-        || !accounts.changePassword(id, account.password(), passwords.encode(newPassword))) {
+        || !accounts.changePassword(
+            account.id(), account.password(), passwords.encode(newPassword))) {
       throw new InvalidCredentialsException();
     }
   }
@@ -67,6 +93,7 @@ public class AccountLifecycleUseCase implements AccountLifecycle {
                 a ->
                     a.active()
                         && !a.managedCredential()
+                        && !a.linked()
                         && a.recoveryEmail() != null
                         && !a.recoveryEmail().isBlank())
             .toList();
@@ -86,8 +113,8 @@ public class AccountLifecycleUseCase implements AccountLifecycle {
   }
 
   public void revokeSessions(String id) {
-    accounts.find(id).orElseThrow(InvalidCredentialsException::new);
-    revocations.revoke(id);
+    Account account = accounts.find(id).orElseThrow(InvalidCredentialsException::new);
+    revocations.revoke(account.credentialId());
   }
 
   public void purgeTenant(String tenantId) {

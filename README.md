@@ -38,6 +38,8 @@ As dependências apontam para dentro. Domínio e aplicação usam somente Java e
 | `POST /api/auth/two-factor/recovery-codes` | Bearer + JSON `code` (TOTP ou recuperação) | 200, novos `recoveryCodes` |
 | `POST /api/auth/two-factor/disable` | Bearer + JSON `code` (TOTP ou recuperação) | 204 |
 | `POST /api/internal/identities/two-factor/reset` | `X-Auth-Service-Key` + JSON `identityId` | 200, `reset` |
+| `POST /api/internal/identities/link` | `X-Auth-Service-Key` + JSON `identityId`, `ownerIdentityId`, `tenantId` | 204 |
+| `POST /api/internal/identities/switch` | `X-Auth-Service-Key` + Bearer + JSON `identityId` | 200, tokens e identidade |
 | `GET /actuator/health` | Nenhuma | 200 quando saudável |
 
 Login e refresh retornam:
@@ -63,6 +65,10 @@ TOTP conforme RFC 6238 com HMAC-SHA1 (padrão), HMAC-SHA256 ou HMAC-SHA512. A ch
 Ativação: `setup` gera uma chave pendente; `enable` confirma com um código válido. Com 2FA ativo, `login` responde 200 com `{"twoFactorRequired": true, "challengeToken", "expiresAt"}` em vez de tokens. O desafio vale 5 minutos, aceita 5 tentativas, é guardado apenas como SHA-256 e consumido uma única vez em `/login/two-factor`. Cada passo de tempo aceito é gravado (`totpLastCounter`), então um código não pode ser reutilizado. Troca de senha entre o login e o segundo fator invalida o desafio. Código errado em `/login/two-factor` ou `disable` retorna 422 `INVALID_TWO_FACTOR_CODE` com `remainingAttempts`. Na terceira falha seguida o usuário fica bloqueado por 1 hora: a resposta é 423 `TWO_FACTOR_LOCKED` com `lockedUntil` e a mensagem pronta para a tela, e enquanto durar o bloqueio o login com senha correta, a conclusão do segundo fator e o `disable` também retornam 423. Um código aceito zera o contador. Estado incompatível retorna 409 `TWO_FACTOR_CONFLICT`.
 
 Códigos de recuperação: `enable` devolve 10 códigos `XXXXX-XXXXX` (alfabeto sem 0/O/1/I, cerca de 50 bits cada), exibidos uma única vez. O banco guarda apenas HMAC-SHA256 com chave derivada do `SECURITY_PEPPER`. Cada código substitui o TOTP uma vez no login, no `disable` ou em `recovery-codes`, é removido atomicamente ao ser usado e falhas contam para o mesmo bloqueio de 3 tentativas. `recovery-codes` gera um novo conjunto e invalida o anterior. O reset interno remove chave, códigos, contador e bloqueio de uma identidade para o administrador do PDV; o usuário pode ativar de novo em seguida.
+
+## Várias lojas para a mesma pessoa
+
+`link` cria, em outra loja, uma identidade ligada à principal (`ownerIdentityId`). A identidade ligada não tem senha, segundo fator nem contato de recuperação próprios e não aparece no login: senha, 2FA, recuperação e versão de sessão são sempre os da principal. `switch` troca a sessão atual por uma da outra identidade da mesma pessoa e encerra a anterior, então a regra de sessão única continua valendo entre as lojas. Se a loja da identidade principal for excluída (`purge-tenant`), uma das ligadas herda a credencial e as demais passam a apontar para ela.
 
 ## Persistência e compatibilidade
 
