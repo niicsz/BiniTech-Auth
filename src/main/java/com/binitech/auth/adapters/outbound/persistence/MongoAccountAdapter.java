@@ -15,8 +15,12 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class MongoAccountAdapter implements AccountRepositoryPort {
   private static final String OWNER = "ownerIdentityId";
+  private static final String USERNAME = "username";
+  private static final String PASSWORD = "password";
+  private static final String TENANT_ID = "tenantId";
+  private static final String ACTIVE = "active";
   private static final List<String> MEMBERSHIP_FIELDS =
-      List.of("_id", "applicationId", "username", "tenantId", "role", "active");
+      List.of("_id", "applicationId", USERNAME, TENANT_ID, "role", ACTIVE);
 
   private final MongoCollection<Document> identities;
   private final MongoCollection<Document> refreshTokens;
@@ -39,7 +43,7 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
 
   public List<Account> findByUsername(String username) {
     return identities
-        .find(scope().append("username", username).append(OWNER, null))
+        .find(scope().append(USERNAME, username).append(OWNER, null))
         .into(new ArrayList<>())
         .stream()
         .map(this::map)
@@ -48,16 +52,16 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
 
   public Account provision(Account a) {
     Document fields =
-        new Document("username", a.username())
-            .append("tenantId", a.tenantId())
-            .append("active", a.active())
+        new Document(USERNAME, a.username())
+            .append(TENANT_ID, a.tenantId())
+            .append(ACTIVE, a.active())
             .append("managedCredential", a.managedCredential())
             .append("recoveryEmail", a.recoveryEmail())
             .append("sessionVersion", 0L);
     if (a.linked()) {
       fields.append(OWNER, a.ownerId());
     } else {
-      fields.append("password", a.password());
+      fields.append(PASSWORD, a.password());
     }
     Document result =
         identities.findOneAndUpdate(
@@ -69,21 +73,21 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
 
   private Document passwordUpdate(String hash) {
     return new Document(
-            "$set", new Document("password", hash).append("updatedAt", Date.from(Instant.now())))
+            "$set", new Document(PASSWORD, hash).append("updatedAt", Date.from(Instant.now())))
         .append("$inc", new Document("sessionVersion", 1L))
         .append("$unset", new Document("recoveryDigest", "").append("recoveryExpiresAt", ""));
   }
 
   private Document mutable() {
     return scope()
-        .append("active", new Document("$ne", false))
+        .append(ACTIVE, new Document("$ne", false))
         .append("managedCredential", new Document("$ne", true));
   }
 
   public boolean changePassword(String id, String expectedHash, String replacementHash) {
     return identities
             .updateOne(
-                mutable().append("_id", id).append("password", expectedHash),
+                mutable().append("_id", id).append(PASSWORD, expectedHash),
                 passwordUpdate(replacementHash))
             .getModifiedCount()
         == 1;
@@ -91,7 +95,7 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
 
   public void requestRecovery(String id, String expectedHash, String digest, Instant expiresAt) {
     identities.updateOne(
-        mutable().append("_id", id).append("password", expectedHash),
+        mutable().append("_id", id).append(PASSWORD, expectedHash),
         new Document(
             "$set",
             new Document("recoveryDigest", digest)
@@ -110,7 +114,7 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
   }
 
   public long purgeTenant(String tenantId) {
-    Document filter = scope().append("tenantId", tenantId);
+    Document filter = scope().append(TENANT_ID, tenantId);
     List<String> userIds =
         identities
             .find(filter)
@@ -120,7 +124,7 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
     userIds.forEach(id -> handOverCredential(id, tenantId));
     if (!userIds.isEmpty()) {
       refreshTokens.deleteMany(
-          new Document("userId", new Document("$in", userIds)).append("tenantId", tenantId));
+          new Document("userId", new Document("$in", userIds)).append(TENANT_ID, tenantId));
     }
     return identities.deleteMany(filter).getDeletedCount();
   }
@@ -128,7 +132,7 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
   private void handOverCredential(String ownerId, String tenantId) {
     Document heir =
         identities
-            .find(scope().append(OWNER, ownerId).append("tenantId", new Document("$ne", tenantId)))
+            .find(scope().append(OWNER, ownerId).append(TENANT_ID, new Document("$ne", tenantId)))
             .sort(new Document("_id", 1))
             .first();
     Document owner = identities.find(scope().append("_id", ownerId)).first();
@@ -149,10 +153,10 @@ public class MongoAccountAdapter implements AccountRepositoryPort {
   private Account map(Document d) {
     return new Account(
         d.getString("_id"),
-        d.getString("username"),
-        d.getString("password"),
-        d.getString("tenantId"),
-        !Boolean.FALSE.equals(d.getBoolean("active")),
+        d.getString(USERNAME),
+        d.getString(PASSWORD),
+        d.getString(TENANT_ID),
+        !Boolean.FALSE.equals(d.getBoolean(ACTIVE)),
         Boolean.TRUE.equals(d.getBoolean("managedCredential")),
         d.getString("recoveryEmail"),
         d.getString(OWNER));
