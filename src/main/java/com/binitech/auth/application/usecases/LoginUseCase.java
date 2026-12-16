@@ -97,7 +97,7 @@ public class LoginUseCase implements AuthenticationUseCase {
     if (matches != 1 || !match.isActive()) {
       throw new InvalidCredentialsException();
     }
-    long version = revocations.sessionVersion(match.id());
+    long version = revocations.sessionVersion(match.credentialId());
     var enrollment = twoFactor.find(match.id()).filter(TwoFactorEnrollment::enabled);
     if (enrollment.isPresent()) {
       TwoFactorLockout.ensureUnlocked(enrollment.get(), clock.instant());
@@ -114,7 +114,7 @@ public class LoginUseCase implements AuthenticationUseCase {
             .orElseThrow(InvalidCredentialsException::new);
     Identity identity =
         identities.findById(pending.userId()).orElseThrow(InvalidCredentialsException::new);
-    long version = revocations.sessionVersion(identity.id());
+    long version = revocations.sessionVersion(identity.credentialId());
     if (!identity.isActive()
         || !Objects.equals(identity.tenantId(), pending.tenantId())
         || version != pending.sessionVersion()) {
@@ -143,7 +143,7 @@ public class LoginUseCase implements AuthenticationUseCase {
     }
     Identity identity =
         identities.findById(previous.userId()).orElseThrow(InvalidCredentialsException::new);
-    long version = revocations.sessionVersion(identity.id());
+    long version = revocations.sessionVersion(identity.credentialId());
     long previousVersion = previous.version();
     if (!identity.isActive()
         || !Objects.equals(identity.tenantId(), previous.tenantId())
@@ -156,16 +156,34 @@ public class LoginUseCase implements AuthenticationUseCase {
   public SessionIdentity session(String token) {
     AccessTokenClaims claims = tokens.parse(token);
     String id = claims.userId();
-    if (revocations.isBlacklisted(token)
-        || revocations.sessionVersion(id) != claims.sessionVersion()) {
+    if (revocations.isBlacklisted(token)) {
       throw new InvalidCredentialsException();
     }
     Identity identity = identities.findById(id).orElseThrow(InvalidCredentialsException::new);
-    if (!identity.isActive()) {
+    if (!identity.isActive()
+        || revocations.sessionVersion(identity.credentialId()) != claims.sessionVersion()) {
       throw new InvalidCredentialsException();
     }
     return new SessionIdentity(
         identity.id(), identity.username(), identity.role(), identity.tenantId());
+  }
+
+  public AuthResult switchIdentity(String token, String identityId) {
+    Identity current = activeIdentity(session(token).userId());
+    Identity target = activeIdentity(identityId);
+    if (!current.credentialId().equals(target.credentialId())) {
+      throw new InvalidCredentialsException();
+    }
+    activeIdentity(target.credentialId());
+    sessions.deleteForUser(current.id(), current.tenantId());
+    return startExclusiveSession(target);
+  }
+
+  private Identity activeIdentity(String id) {
+    return identities
+        .findById(id)
+        .filter(Identity::isActive)
+        .orElseThrow(InvalidCredentialsException::new);
   }
 
   public void logout(String token) {
@@ -198,7 +216,7 @@ public class LoginUseCase implements AuthenticationUseCase {
   }
 
   private AuthResult startExclusiveSession(Identity identity) {
-    long version = revocations.rotate(identity.id());
+    long version = revocations.rotate(identity.credentialId());
     sessions.deleteForUser(identity.id(), identity.tenantId());
     return issueSession(identity, version);
   }

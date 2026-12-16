@@ -57,10 +57,11 @@ public class BeanConfiguration {
   @Bean
   public TwoFactorManagement twoFactorManagement(
       AuthenticationUseCase authentication,
+      IdentityRepositoryPort identities,
       TwoFactorRepositoryPort twoFactor,
       TotpPort totp,
       RecoveryCodePort recoveryCodes,
       Clock clock) {
-    return new TwoFactorUseCase(authentication, twoFactor, totp, recoveryCodes, clock);
+    return new TwoFactorUseCase(authentication, identities, twoFactor, totp, recoveryCodes, clock);
   }
 }

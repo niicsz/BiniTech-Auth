@@ -114,6 +114,58 @@ class AuthenticationFlowTest {
   }
 
   @Test
+  void switchingStoresKeepsASingleSessionAndOnlyWorksForTheSamePerson() {
+    var version = new java.util.concurrent.atomic.AtomicLong();
+    when(revocations.sessionVersion("user1")).thenAnswer(invocation -> version.get());
+    when(revocations.rotate("user1")).thenAnswer(invocation -> version.incrementAndGet());
+    Identity second = new Identity("store2", "admin", null, null, "tenant2", true, "user1");
+    Identity stranger = new Identity("other", "bia", "hash", null, "tenant3", true);
+    Identity disabled = new Identity("store4", "admin", null, null, "tenant4", false, "user1");
+    when(identities.findById("store2")).thenReturn(Optional.of(second));
+    when(identities.findById("other")).thenReturn(Optional.of(stranger));
+    when(identities.findById("store4")).thenReturn(Optional.of(disabled));
+
+    var first = authenticate("admin", "password", null);
+    String firstAccess = first.accessToken();
+    for (String target : List.of("other", "store4", "missing")) {
+      assertThrows(
+          InvalidCredentialsException.class, () -> login.switchIdentity(firstAccess, target));
+    }
+    assertEquals("tenant1", login.session(firstAccess).tenantId());
+
+    var switched = login.switchIdentity(firstAccess, "store2");
+    assertEquals("tenant2", switched.tenantId());
+    assertEquals("store2", login.session(switched.accessToken()).userId());
+    assertThrows(InvalidCredentialsException.class, () -> login.session(firstAccess));
+    assertThrows(
+        InvalidCredentialsException.class, () -> login.switchIdentity(firstAccess, "store2"));
+
+    var renewed = login.refresh(switched.refreshToken());
+    assertEquals("tenant2", renewed.tenantId());
+    var back = login.switchIdentity(renewed.accessToken(), "user1");
+    assertEquals("tenant1", back.tenantId());
+
+    authenticate("admin", "password", null);
+    assertThrows(InvalidCredentialsException.class, () -> login.session(back.accessToken()));
+    verify(revocations, never()).rotate("store2");
+  }
+
+  @Test
+  void disabledMainIdentityCannotSwitchStores() {
+    Identity second = new Identity("store2", "admin", null, null, "tenant2", true, "user1");
+    Identity third = new Identity("store3", "admin", null, null, "tenant3", true, "user1");
+    when(identities.findById("store2")).thenReturn(Optional.of(second));
+    when(identities.findById("store3")).thenReturn(Optional.of(third));
+    var session =
+        login.switchIdentity(authenticate("admin", "password", null).accessToken(), "store2");
+    when(identities.findById("user1"))
+        .thenReturn(Optional.of(new Identity("user1", "admin", "hash", "ADMIN", "tenant1", false)));
+    assertThrows(
+        InvalidCredentialsException.class,
+        () -> login.switchIdentity(session.accessToken(), "store3"));
+  }
+
+  @Test
   void refresh_consumesOldTokenAndIssuesDistinctTokens() {
     var first = authenticate("admin", "password", null);
     var second = login.refresh(first.refreshToken());
